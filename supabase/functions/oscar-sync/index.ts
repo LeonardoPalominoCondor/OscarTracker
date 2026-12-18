@@ -198,9 +198,19 @@ Deno.serve(async (req) => {
   try {
     // 1. Validar usuario o ejecución programada protegida por secreto.
     const authorization = req.headers.get("Authorization");
-    const cronSecret = req.headers.get("x-cron-secret") || "";
-    const expectedCronSecret = Deno.env.get("CRON_SECRET") || "";
-    const isCron = Boolean(expectedCronSecret && cronSecret && cronSecret.length === expectedCronSecret.length && [...cronSecret].every((char, index) => char === expectedCronSecret[index]));
+    const cronHeader = req.headers.get("x-cron-secret");
+    const suppliedCronSecret = (cronHeader || "").trim();
+    const expectedCronSecret = (Deno.env.get("CRON_SECRET") || "").trim();
+    const isCron = cronHeader !== null;
+
+    // Si GitHub envía el encabezado de cron, nunca debe caer en la
+    // autenticación de usuario: se valida exclusivamente contra CRON_SECRET.
+    if (isCron && !expectedCronSecret) {
+      return json({ error: "CRON_SECRET no está configurado en Supabase." }, 500);
+    }
+    if (isCron && (!suppliedCronSecret || suppliedCronSecret !== expectedCronSecret)) {
+      return json({ error: "Secreto cron inválido. Comprueba que GitHub SUPABASE_CRON_SECRET y Supabase CRON_SECRET tengan exactamente el mismo valor." }, 403);
+    }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;

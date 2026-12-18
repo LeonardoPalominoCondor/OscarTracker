@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  Film, LogOut, Star, Heart, CheckCircle2, Clock, LoaderCircle,
-  RefreshCw, Play, Search, Sparkles, CalendarDays, Clapperboard,
-  Tv, ChevronRight, Award, CircleHelp,
+  Film, LogOut, Heart, LoaderCircle, Search, Sparkles, CalendarDays, Clapperboard,
+  Tv, ChevronRight, Award, CircleHelp, Users, UserPlus, X, Check, Plus,
 } from 'lucide-react'
 import { supabase } from './lib/supabase'
 import Auth from './components/Auth'
@@ -10,12 +9,6 @@ import Auth from './components/Auth'
 const TMDB_IMAGE = 'https://image.tmdb.org/t/p/w500'
 const TMDB_LOGO = 'https://image.tmdb.org/t/p/w92'
 const COUNTRY = 'PE'
-
-const STATUS_OPTIONS = [
-  { value: 'pending', label: 'Pendiente', icon: Clock },
-  { value: 'watching', label: 'Viendo', icon: Play },
-  { value: 'seen', label: 'Vista', icon: CheckCircle2 },
-]
 
 const PLATFORM_ORDER = [
   'Netflix', 'Prime Video', 'Disney+', 'Max', 'Apple TV+', 'MUBI',
@@ -214,63 +207,134 @@ function Poster({ movie }) {
   )
 }
 
-function MovieCard({ movie, nominations, tracking, saving, onSave, accessTypes = [], watchUrl = null }) {
-  const nominationTypes = [...new Set(nominations.map((n) => n.nomination_status))]
-  const official = nominationTypes.includes('official')
+function MovieCard({ movie, nominations, tracking, saving, onSave, watched = false, onToggleSeen, accessTypes = [], watchUrl = null }) {
+  const [showCategories, setShowCategories] = useState(false)
   const winningNominations = nominations.filter((n) => n.is_winner === true)
   const winner = winningNominations.length > 0
-  const status = tracking?.status || 'pending'
+  const official = nominations.some((n) => n.nomination_status === 'official')
+  const shownCategories = nominations.slice(0, 2)
   return (
-    <article className={`movie-card group relative overflow-hidden rounded-2xl border bg-gradient-to-b from-zinc-900 via-zinc-950 to-black shadow-xl shadow-black/30 transition-all duration-500 hover:-translate-y-2 hover:shadow-2xl ${winner ? 'winner-card border-amber-300/70 shadow-amber-500/10 hover:shadow-amber-400/20' : 'border-white/10 hover:border-amber-300/40 hover:shadow-amber-950/20'}`}>
+    <article className={`movie-card group relative overflow-hidden rounded-2xl border bg-gradient-to-b from-zinc-900 via-zinc-950 to-black shadow-xl shadow-black/30 transition-all duration-500 hover:-translate-y-1 hover:shadow-2xl ${winner ? 'winner-card border-amber-300/70 shadow-amber-500/10 hover:shadow-amber-400/20' : 'border-white/10 hover:border-amber-300/40 hover:shadow-amber-950/20'}`}>
       {winner && <div className="winner-sheen" aria-hidden="true" />}
       <div className="movie-poster-wrap relative overflow-hidden">
         <Poster movie={movie} />
-        <button
-          className={`favorite-button grid h-10 w-10 place-items-center rounded-full border border-white/20 bg-black/50 text-white shadow-lg backdrop-blur-xl transition-all duration-300 hover:scale-110 hover:bg-rose-500/20 ${tracking?.is_favorite ? 'is-favorite' : ''}`}
-          onClick={() => onSave(movie, { is_favorite: !tracking?.is_favorite })}
-          disabled={saving}
-          aria-label={tracking?.is_favorite ? 'Quitar de favoritas' : 'Marcar favorita'}
-          title={tracking?.is_favorite ? 'Quitar de favoritas' : 'Marcar favorita'}
-        >
-          <Heart size={17} fill={tracking?.is_favorite ? 'currentColor' : 'none'} />
-        </button>
+        <div className="movie-card-actions absolute right-2 top-2 z-10 flex gap-2">
+          <button
+            className={`favorite-button grid h-10 w-10 place-items-center rounded-full border border-white/20 bg-black/60 text-white shadow-lg backdrop-blur-xl transition-all hover:scale-105 hover:bg-rose-500/20 ${tracking?.is_favorite ? 'is-favorite' : ''}`}
+            onClick={() => onSave(movie, { is_favorite: !tracking?.is_favorite })}
+            disabled={saving}
+            aria-label={tracking?.is_favorite ? 'Quitar de favoritas' : 'Marcar favorita'}
+            title={tracking?.is_favorite ? 'Quitar de favoritas' : 'Marcar favorita'}
+          ><Heart size={18} fill={tracking?.is_favorite ? 'currentColor' : 'none'} /></button>
+          <button
+            className={`seen-button grid h-10 w-10 place-items-center rounded-full border shadow-lg backdrop-blur-xl transition-all hover:scale-105 ${watched ? 'is-seen' : ''}`}
+            onClick={() => onToggleSeen(movie)} disabled={saving}
+            aria-label={watched ? 'Marcar como no vista' : 'Marcar como vista'}
+            title={watched ? 'Vista' : 'Marcar como vista'}
+          ><Check size={19} strokeWidth={3} /></button>
+        </div>
         <span className={`nomination-badge ${winner ? 'winner' : official ? 'official' : 'shortlist'}`}>
           {winner ? '🏆 GANADORA' : official ? 'NOMINADA' : 'PRESELECCIONADA'}
         </span>
       </div>
       <div className="movie-info relative space-y-2 bg-gradient-to-b from-zinc-900/95 to-zinc-950 p-4">
-        <h3 className="line-clamp-2 min-h-10 text-sm font-bold leading-5 tracking-tight text-zinc-50" title={movie.title}>{movie.title}</h3>
+        <h3 className="movie-title line-clamp-2 min-h-11 font-bold leading-snug tracking-tight text-zinc-50" title={movie.title}>{movie.title}</h3>
         <p className="movie-meta">{movie.release_date?.slice(0, 4) || 'Año no disponible'}{movie.runtime ? ` · ${movie.runtime} min` : ''}</p>
-        {winner && <div className="winner-categories"><Award size={13} /> Ganadora en {winningNominations.map((n) => n.categoryName).join(' · ')}</div>}
-        <div className="category-tags flex min-h-8 flex-wrap gap-1.5">
-          {nominations.slice(0, 2).map((nomination) => (
-            <span key={nomination.id}>{nomination.categoryName}</span>
-          ))}
-          {nominations.length > 2 && <span>+{nominations.length - 2}</span>}
+        <div className={`winner-categories${winner ? '' : ' is-empty'}`}>{winner ? <><Award size={14} /> Ganadora en {winningNominations.map((n) => n.categoryName).join(' · ')}</> : <span aria-hidden="true">&nbsp;</span>}</div>
+        <div className="category-tags movie-nomination-tags flex min-h-8 flex-wrap gap-1.5">
+          {shownCategories.map((nomination) => <span key={nomination.id}>{nomination.categoryName}</span>)}
+          {nominations.length > 2 && <button className="categories-more" onClick={() => setShowCategories(true)}>+{nominations.length - 2} · Ver todas</button>}
         </div>
-        {accessTypes.length > 0 && <div className="category-tags access-tags flex flex-wrap gap-1.5">{accessTypes.map((label) => <span key={label}>{label}</span>)}</div>}
-        {watchUrl && <a className="watch-link" href={watchUrl} target="_blank" rel="noreferrer">Ver opciones de reproducción ↗</a>}
-        <select
-          value={status}
-          onChange={(event) => onSave(movie, { status: event.target.value })}
-          disabled={saving}
-          className="status-select w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2.5 text-xs text-zinc-200 outline-none transition-all focus:border-amber-300/50 focus:ring-4 focus:ring-amber-300/10"
-          aria-label={`Estado de ${movie.title}`}
-        >
-          {STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
-        <label className="rating-control flex items-center gap-2 rounded-lg border border-white/[0.06] bg-white/[0.025] px-3 py-2 text-amber-200">
-          <Star size={14} />
-          <input
-            type="number" min="1" max="10" step="0.5" placeholder="Tu nota / 10"
-            value={tracking?.rating ?? ''}
-            onChange={(event) => onSave(movie, { rating: event.target.value ? Number(event.target.value) : null })}
-            disabled={saving}
-          />
-        </label>
+        <div className={`category-tags access-tags flex flex-wrap gap-1.5${accessTypes.length ? '' : ' is-empty'}`}>{accessTypes.length ? accessTypes.map((label) => <span key={label}>{label}</span>) : <span aria-hidden="true">&nbsp;</span>}</div>
+        {watchUrl ? <a className="watch-link" href={watchUrl} target="_blank" rel="noreferrer">Ver opciones de reproducción ↗</a> : <span className="watch-link-placeholder" aria-hidden="true">&nbsp;</span>}
       </div>
+      {showCategories && <div className="category-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowCategories(false) }}>
+        <section className="category-modal" role="dialog" aria-modal="true" aria-label={`Nominaciones de ${movie.title}`}>
+          <button className="modal-close" onClick={() => setShowCategories(false)} aria-label="Cerrar"><X size={19} /></button>
+          <span className="section-kicker">OSCAR · {movie.release_date?.slice(0, 4) || 'PELÍCULA'}</span>
+          <h3>{movie.title}</h3>
+          <p>{nominations.length} {nominations.length === 1 ? 'categoría' : 'categorías'} asociadas</p>
+          <ul>{nominations.map((nomination) => <li key={nomination.id}><span>{nomination.categoryName}</span>{nomination.is_winner && <strong>GANADORA</strong>}</li>)}</ul>
+        </section>
+      </div>}
     </article>
   )
+}
+
+function CommunityModal({ open, onClose, communities, selectedCommunityId, onSelect, onRefresh, userId }) {
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [members, setMembers] = useState([])
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const active = communities.find((item) => item.id === selectedCommunityId)
+  const isOwner = active?.owner_id === userId
+
+  useEffect(() => {
+    if (!open || !active) { setMembers([]); return }
+    let cancelled = false
+    async function loadMembers() {
+      const { data, error } = await supabase.from('community_members')
+        .select('user_id, role, profiles(display_name,email)')
+        .eq('community_id', active.id).order('joined_at', { ascending: true })
+      if (!cancelled) {
+        if (error) setMessage(error.message)
+        else setMembers(data || [])
+      }
+    }
+    loadMembers()
+    return () => { cancelled = true }
+  }, [open, active?.id])
+
+  if (!open) return null
+
+  async function createCommunity(event) {
+    event.preventDefault(); setBusy(true); setMessage('')
+    try {
+      const { data, error } = await supabase.rpc('create_community', { p_name: name.trim() })
+      if (error) throw error
+      setName(''); await onRefresh(); onSelect(data); setMessage('Comunidad creada. Ya puedes invitar a tus amigos.')
+    } catch (error) { setMessage(error.message || 'No se pudo crear la comunidad.') }
+    finally { setBusy(false) }
+  }
+  async function addMember(event) {
+    event.preventDefault(); if (!active) return
+    setBusy(true); setMessage('')
+    try {
+      const { error } = await supabase.rpc('add_community_member', { p_community_id: active.id, p_email: email.trim() })
+      if (error) throw error
+      setEmail(''); setMessage('Integrante agregado correctamente.');
+      const { data } = await supabase.from('community_members').select('user_id,role,profiles(display_name,email)').eq('community_id', active.id).order('joined_at')
+      setMembers(data || []); await onRefresh()
+    } catch (error) { setMessage(error.message || 'No se pudo agregar el integrante.') }
+    finally { setBusy(false) }
+  }
+  async function removeMember(memberId) {
+    if (!active || !window.confirm('¿Quitar a esta persona de la comunidad?')) return
+    setBusy(true); setMessage('')
+    try {
+      const { error } = await supabase.rpc('remove_community_member', { p_community_id: active.id, p_user_id: memberId })
+      if (error) throw error
+      setMembers((previous) => previous.filter((member) => member.user_id !== memberId)); setMessage('Integrante eliminado.')
+    } catch (error) { setMessage(error.message || 'No se pudo quitar el integrante.') }
+    finally { setBusy(false) }
+  }
+
+  return <div className="community-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <section className="community-dialog" role="dialog" aria-modal="true" aria-labelledby="community-title">
+      <button className="modal-close" onClick={onClose} aria-label="Cerrar"><X size={20} /></button>
+      <span className="section-kicker">OSCARTRACKER SOCIAL</span>
+      <h2 id="community-title">Tu comunidad</h2>
+      <p className="community-intro">Crea un grupo y comparte el progreso: cuando alguien marque una película como vista, se actualizará para todos.</p>
+      <label className="community-field"><span>Comunidad activa</span><select value={selectedCommunityId || ''} onChange={(event) => onSelect(event.target.value || null)}><option value="">Mi seguimiento personal</option>{communities.map((community) => <option key={community.id} value={community.id}>{community.name}</option>)}</select></label>
+      {active && <div className="community-members"><div className="community-members-heading"><strong>Integrantes</strong><span>{members.length} personas</span></div>{members.map((member) => <div className="community-member" key={member.user_id}><div className="member-avatar">{(member.profiles?.display_name || member.profiles?.email || '?').slice(0,1).toUpperCase()}</div><div><strong>{member.profiles?.display_name || 'Usuario'}</strong><small>{member.profiles?.email || 'Cuenta vinculada'}{member.role === 'owner' ? ' · Administrador' : ''}</small></div>{isOwner && member.user_id !== userId && <button onClick={() => removeMember(member.user_id)} disabled={busy} aria-label="Quitar integrante"><X size={16} /></button>}</div>)}
+        {isOwner && <form className="community-add-form" onSubmit={addMember}><label>Agregar amigo por correo</label><div><input type="email" required placeholder="amigo@correo.com" value={email} onChange={(event) => setEmail(event.target.value)} /><button disabled={busy}><UserPlus size={16} /> Agregar</button></div><small>La persona debe haber creado primero su cuenta en OscarTracker.</small></form>}
+      </div>}
+      <form className="community-create-form" onSubmit={createCommunity}><label>Crear una comunidad nueva</label><div><input minLength="2" maxLength="60" required placeholder="Ej. Amigos cinéfilos" value={name} onChange={(event) => setName(event.target.value)} /><button disabled={busy}><Plus size={16} /> Crear</button></div></form>
+      {message && <p className="community-message" role="status">{message}</p>}
+      <button className="community-done" onClick={onClose}>Listo</button>
+    </section>
+  </div>
 }
 
 export default function App() {
@@ -285,21 +349,26 @@ export default function App() {
   const [providers, setProviders] = useState([])
   const [streaming, setStreaming] = useState([])
   const [tracking, setTracking] = useState([])
+  const [communities, setCommunities] = useState([])
+  const [selectedCommunityId, setSelectedCommunityId] = useState(null)
+  const [communityTracking, setCommunityTracking] = useState([])
+  const [showCommunity, setShowCommunity] = useState(false)
+  const [selectedCategoryId, setSelectedCategoryId] = useState('all')
   const [selectedEdition, setSelectedEdition] = useState('2027')
   const [editionManuallySelected, setEditionManuallySelected] = useState(false)
   const [selectedStatus, setSelectedStatus] = useState('all')
-  const [selectedNominationType, setSelectedNominationType] = useState('all')
   const [selectedPlatform, setSelectedPlatform] = useState('all')
   const [showFavorites, setShowFavorites] = useState(false)
   const [search, setSearch] = useState('')
   const [savingMovie, setSavingMovie] = useState(null)
-  const [syncingAwards, setSyncingAwards] = useState(false)
-  const [syncingShortlists, setSyncingShortlists] = useState(false)
-  const [syncingStreaming, setSyncingStreaming] = useState(false)
-  const [syncMessage, setSyncMessage] = useState('')
-  const [awardNextPage, setAwardNextPage] = useState(() => Math.max(1, Number(window.localStorage.getItem('oscarTrackerAwardNextPage')) || 1))
   const [calendarNow, setCalendarNow] = useState(() => Date.now())
   const upcomingCeremony = useMemo(() => getUpcomingCeremony(editions, calendarNow), [editions, calendarNow])
+  const accountName = session?.user?.user_metadata?.full_name
+    || session?.user?.user_metadata?.name
+    || session?.user?.user_metadata?.given_name
+    || session?.user?.email?.split('@')[0]
+    || 'cinéfilo'
+  const greetingName = String(accountName).trim().split(/\s+/)[0]
   const countdown = useCountdown(upcomingCeremony.date)
   const ceremonyDateLabel = new Intl.DateTimeFormat('es-PE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/Lima' }).format(upcomingCeremony.date)
 
@@ -321,6 +390,18 @@ export default function App() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => setSession(nextSession))
     return () => { mounted = false; subscription.unsubscribe() }
   }, [])
+
+  useEffect(() => {
+    if (!session?.user) { setCommunities([]); setSelectedCommunityId(null); setCommunityTracking([]); return }
+    loadCommunities()
+  }, [session?.user?.id])
+
+  async function loadCommunities() {
+    const { data, error } = await supabase.from('communities').select('id,name,owner_id,created_at').order('created_at', { ascending: true })
+    if (error) { console.error('No se pudieron cargar las comunidades:', error); return }
+    setCommunities(data || [])
+    setSelectedCommunityId((current) => current && data?.some((item) => item.id === current) ? current : null)
+  }
 
   useEffect(() => {
     if (!session?.user) {
@@ -384,6 +465,23 @@ export default function App() {
   }
 
   const edition = editions.find((item) => String(item.year) === selectedEdition)
+  useEffect(() => {
+    if (!selectedCommunityId || !edition?.id) { setCommunityTracking([]); return }
+    setCommunityTracking([])
+    let cancelled = false
+    const refreshSharedTracking = async () => {
+      const { data, error } = await supabase.from('community_movie_tracking').select('*')
+        .eq('community_id', selectedCommunityId).eq('edition_id', edition.id)
+      if (!cancelled) {
+        if (error) console.error('No se pudo actualizar el progreso compartido:', error)
+        else setCommunityTracking(data || [])
+      }
+    }
+    refreshSharedTracking()
+    const timer = window.setInterval(refreshSharedTracking, 15000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [selectedCommunityId, edition?.id])
+
   const isPlaceholderEdition = !edition && Number(selectedEdition) === upcomingCeremony.year
   const editionOptions = useMemo(() => {
     const options = [...editions]
@@ -396,7 +494,9 @@ export default function App() {
     ? `Oscar ${edition.year} · películas elegibles ${edition.award_year ?? edition.year - 1}`
     : `Oscar ${selectedEdition} · esperando publicación oficial`
   const categoryById = useMemo(() => Object.fromEntries(categories.map((item) => [item.id, translateCategory(item.name)])), [categories])
+  const editionCategoryOptions = useMemo(() => { const ids = new Set(nominations.filter((row) => row.edition_id === edition?.id).map((row) => String(row.category_id))); return categories.filter((item) => ids.has(String(item.id))).sort((a,b) => translateCategory(a.name).localeCompare(translateCategory(b.name), 'es')) }, [categories, nominations, edition?.id])
   const providerById = useMemo(() => Object.fromEntries(providers.map((item) => [item.id, item])), [providers])
+  useEffect(() => { if (selectedCategoryId !== 'all' && !editionCategoryOptions.some((item) => String(item.id) === String(selectedCategoryId))) setSelectedCategoryId('all') }, [selectedCategoryId, editionCategoryOptions])
 
   const editionMovies = useMemo(() => {
     if (!edition) return []
@@ -412,15 +512,15 @@ export default function App() {
   }, [edition, nominations, movies, categoryById])
 
   const visibleMovies = useMemo(() => editionMovies.filter((movie) => {
-    const item = tracking.find((row) => row.movie_id === movie.id && row.edition_id === edition?.id)
-    const statusMatch = selectedStatus === 'all' || (item?.status || 'pending') === selectedStatus
+    const item = tracking.find((row) => String(row.movie_id) === String(movie.id) && String(row.edition_id) === String(edition?.id))
+    const effectiveStatus = selectedCommunityId ? (communityTracking.some((row) => String(row.movie_id) === String(movie.id) && String(row.edition_id) === String(edition?.id)) ? 'seen' : 'pending') : (item?.status || 'pending')
+    const statusMatch = selectedStatus === 'all' || effectiveStatus === selectedStatus
     const favoriteMatch = !showFavorites || item?.is_favorite === true
     const searchMatch = !search.trim() || movie.title.toLowerCase().includes(search.trim().toLowerCase())
-    const nominationMatch = selectedNominationType === 'all'
-      || (selectedNominationType === 'winner' && movie.nominations.some((row) => row.is_winner === true))
-      || (selectedNominationType !== 'winner' && movie.nominations.some((row) => row.nomination_status === selectedNominationType))
+    const nominationMatch = selectedCategoryId === 'all'
+      || movie.nominations.some((row) => String(row.category_id) === String(selectedCategoryId))
     return statusMatch && favoriteMatch && searchMatch && nominationMatch
-  }), [editionMovies, tracking, edition?.id, selectedStatus, selectedNominationType, showFavorites, search])
+  }), [editionMovies, tracking, communityTracking, selectedCommunityId, edition?.id, selectedStatus, selectedCategoryId, showFavorites, search])
 
   const platformGroups = useMemo(() => {
     const groups = new Map()
@@ -471,9 +571,10 @@ export default function App() {
     : []
 
   const editionTracking = tracking.filter((item) => item.edition_id === edition?.id)
+  const seenCount = selectedCommunityId ? communityTracking.length : editionTracking.filter((item) => item.status === 'seen').length
   const stats = {
     total: editionMovies.length,
-    seen: editionTracking.filter((item) => item.status === 'seen').length,
+    seen: seenCount,
     watching: editionTracking.filter((item) => item.status === 'watching').length,
     favorites: editionTracking.filter((item) => item.is_favorite).length,
   }
@@ -501,7 +602,7 @@ export default function App() {
       const { data, error } = await supabase.from('user_movie_tracking')
         .upsert(record, { onConflict: 'user_id,movie_id,edition_id' }).select().single()
       if (error) throw error
-      setTracking((previous) => [...previous.filter((row) => !(row.movie_id === movie.id && row.edition_id === edition.id)), data])
+      setTracking((previous) => [...previous.filter((row) => !(String(row.movie_id) === String(movie.id) && String(row.edition_id) === String(edition.id))), data])
     } catch (error) {
       console.error(error)
       alert(error.message || 'No se pudo guardar tu seguimiento.')
@@ -510,180 +611,35 @@ export default function App() {
     }
   }
 
-  async function performShortlistSync() {
-    const editionYear = Number(selectedEdition)
-    const { data, error } = await supabase.functions.invoke('shortlist-sync', {
-      body: { editionYear },
-    })
-    if (error) throw error
-    if (!data?.success) throw new Error(data?.error || `No se pudieron consultar las preselecciones de ${editionYear}.`)
-    if (data.published) await loadCatalog()
-    return data
+  function isMovieWatched(movieId) {
+    if (selectedCommunityId) return communityTracking.some((row) => String(row.movie_id) === String(movieId) && String(row.edition_id) === String(edition?.id))
+    return getTracking(movieId)?.status === 'seen'
   }
 
-  async function syncShortlists() {
-    if (syncingShortlists || syncingAwards || syncingStreaming) return
-    setSyncingShortlists(true)
-    setSyncMessage(`Buscando la publicación oficial de preselecciones de los Oscar ${selectedEdition}...`)
+  async function toggleMovieSeen(movie) {
+    if (!edition || !session?.user) return
+    setSavingMovie(movie.id)
     try {
-      const data = await performShortlistSync()
-      setSyncMessage(data.published
-        ? `Preselecciones oficiales ${selectedEdition}: ${data.unique_titles} títulos y ${data.associations} asociaciones en ${data.categories} categorías. Sin ficha TMDB: ${data.without_tmdb}; igualmente aparecen en el catálogo.`
-        : `La Academia todavía no ha publicado las preselecciones oficiales de ${selectedEdition}. No se importó ninguna lista de otra edición.`)
-    } catch (error) {
-      console.error(`Error importando shortlists ${selectedEdition}:`, error)
-      setSyncMessage(`No se pudieron importar las preselecciones ${selectedEdition}: ${error.message || 'Error desconocido'}`)
-    } finally {
-      setSyncingShortlists(false)
-    }
-  }
-
-  async function syncAwards() {
-    if (syncingAwards || syncingShortlists) return
-    setSyncingAwards(true)
-    setSyncingShortlists(true)
-    let startPage = awardNextPage
-    let shortlistData = null
-    setSyncMessage(Number(selectedEdition) >= 2027 ? `Comprobando preselecciones oficiales de ${selectedEdition} y sincronizando el historial...` : `Sincronizando el historial oficial para preparar la temporada ${selectedEdition}...`)
-    try {
-      // La función consulta la fuente oficial de la edición seleccionada. Si aún
-      // no existe el comunicado, no crea listas ni reutiliza datos de otro año.
-      if (Number(selectedEdition) >= 2027) {
-        shortlistData = await performShortlistSync()
-        setSyncMessage(shortlistData.published
-          ? `Preselecciones oficiales ${selectedEdition} guardadas (${shortlistData.categories} categorías). Ahora se sincroniza el historial desde la página ${startPage}...`
-          : `La Academia aún no publicó las preselecciones ${selectedEdition}. Se continúa con el historial desde la página ${startPage}...`)
-      } else {
-        setSyncMessage(`Sincronizando resultados históricos y ganadores desde la página ${startPage}...`)
-      }
-      let totalPages = 0
-      let hasMorePages = true
-      let calls = 0
-      let rateLimitPauses = 0
-
-      while (hasMorePages && calls < 200) {
-        const { data, error } = await supabase.functions.invoke('oscar-sync', {
-          body: { startPage, pages: 1 },
-        })
-        if (error) throw error
-        if (!data?.success) throw new Error(data?.error || 'Falló la sincronización de OscarBase.')
-
-        if (data.paused && data.rate_limited) {
-          rateLimitPauses += 1
-          const waitMs = Math.max(5000, Number(data.retry_after_ms) || 60000)
-          setAwardNextPage(startPage)
-          window.localStorage.setItem('oscarTrackerAwardNextPage', String(startPage))
-
-          if (rateLimitPauses >= 3) {
-            const waitSeconds = Math.ceil(waitMs / 1000)
-            throw new Error(`OscarBase sigue limitando las consultas. La página ${startPage} quedó guardada como pendiente. Espera al menos ${waitSeconds} segundos y vuelve a pulsar “Sincronizar premios”; continuará desde esa página.`)
-          }
-
-          const waitSeconds = Math.ceil(waitMs / 1000)
-          setSyncMessage(`OscarBase está limitando las consultas. Pausa de ${waitSeconds} segundos; se retomará desde la página ${startPage}...`)
-          await new Promise((resolve) => window.setTimeout(resolve, waitMs))
-          continue
+      if (selectedCommunityId) {
+        const existing = communityTracking.find((row) => String(row.movie_id) === String(movie.id) && String(row.edition_id) === String(edition.id))
+        if (existing) {
+          const { error } = await supabase.from('community_movie_tracking').delete().eq('community_id', selectedCommunityId).eq('movie_id', String(movie.id)).eq('edition_id', String(edition.id))
+          if (error) throw error
+          setCommunityTracking((rows) => rows.filter((row) => !(String(row.movie_id) === String(movie.id) && String(row.edition_id) === String(edition.id))))
+        } else {
+          const record = { community_id: selectedCommunityId, movie_id: String(movie.id), edition_id: String(edition.id), marked_by: session.user.id }
+          const { error } = await supabase.from('community_movie_tracking').upsert(record, { onConflict: 'community_id,movie_id,edition_id', ignoreDuplicates: true })
+          if (error) throw error
+          const { data, error: readError } = await supabase.from('community_movie_tracking').select('*').eq('community_id', selectedCommunityId).eq('movie_id', String(movie.id)).eq('edition_id', String(edition.id)).single()
+          if (readError) throw readError
+          setCommunityTracking((rows) => [...rows.filter((row) => !(String(row.movie_id) === String(movie.id) && String(row.edition_id) === String(edition.id))), data])
         }
-
-        totalPages = Number(data.total_pages) || totalPages
-        const nextPage = Number(data.next_page) || startPage + Number(data.completed_pages || 0)
-        hasMorePages = typeof data.has_more === 'boolean'
-          ? data.has_more
-          : (totalPages > 0 ? nextPage <= totalPages : Number(data.completed_pages || 0) > 0)
-
-        if (!data.completed_pages || nextPage <= startPage) break
-        startPage = nextPage
-        setAwardNextPage(startPage)
-        window.localStorage.setItem('oscarTrackerAwardNextPage', String(startPage))
-        setSyncMessage(`Importando historial: página ${Math.max(1, nextPage - 1)} de ${totalPages || 'pendiente de confirmar'}`)
-        calls++
+      } else {
+        const current = getTracking(movie.id)
+        await saveTracking(movie, { status: current?.status === 'seen' ? 'pending' : 'seen' })
       }
-
-      if (hasMorePages) {
-        throw new Error(`La sincronización quedó pendiente desde la página ${startPage}. Puedes volver a pulsar “Sincronizar premios” para continuar desde ahí.`)
-      }
-
-      setAwardNextPage(1)
-      window.localStorage.removeItem('oscarTrackerAwardNextPage')
-
-      setSyncMessage(shortlistData?.published
-        ? `Sincronización completada. Oscar ${selectedEdition}: ${shortlistData.unique_titles} títulos y ${shortlistData.associations} asociaciones en ${shortlistData.categories} categorías. Historial de OscarBase actualizado.`
-        : `Historial de OscarBase actualizado. Los resultados oficiales y las victorias ya están sincronizados; las preselecciones de Oscar ${selectedEdition} se importarán cuando la Academia publique la lista oficial.`)
-      await loadCatalog()
-    } catch (error) {
-      console.error('Error sincronizando premios:', error)
-      const detail = error.message || 'No se pudo completar la sincronización.'
-      setSyncMessage(shortlistData?.published
-        ? `Las preselecciones oficiales de ${selectedEdition} ya están guardadas y visibles. La sincronización del historial quedó pendiente: ${detail}`
-        : `La sincronización del historial quedó pendiente: ${detail}`)
-      // Recargar incluso si el histórico se pausa o falla: las shortlists
-      // ya se han guardado antes de empezar a consultar OscarBase.
-      if (shortlistData?.published) await loadCatalog()
-    } finally {
-      setSyncingAwards(false)
-      setSyncingShortlists(false)
-    }
-  }
-
-  async function syncStreaming() {
-    if (syncingStreaming || syncingAwards || syncingShortlists) return
-    setSyncingStreaming(true)
-    setSyncMessage(`Preparando fichas de películas y disponibilidad para Oscar ${selectedEdition} en Perú...`)
-    try {
-      // Primero completar los TMDB ID faltantes de la edición seleccionada.
-      // Sin un TMDB ID, el endpoint de Watch Providers no puede consultar la película.
-      let afterId = 0
-      let metadataHasMore = true
-      let metadataCalls = 0
-      let metadataMatched = 0
-      const metadataUnmatched = []
-      while (metadataHasMore && metadataCalls < 80) {
-        const { data, error } = await supabase.functions.invoke('shortlist-metadata-sync', {
-          body: { editionYear: Number(selectedEdition), afterId, limit: 6 },
-        })
-        if (error) throw error
-        if (!data?.success) throw new Error(data?.error || 'No se pudieron completar las fichas TMDB.')
-        metadataMatched += Number(data.matched || 0)
-        metadataUnmatched.push(...(data.unmatched_titles || []), ...(data.conflicts || []))
-        afterId = Number(data.nextAfterId || afterId)
-        metadataHasMore = Boolean(data.hasMore)
-        metadataCalls++
-        setSyncMessage(`Identificando películas en TMDB: ${metadataMatched} fichas completadas · lote ${metadataCalls}...`)
-        if (metadataHasMore) await new Promise((resolve) => window.setTimeout(resolve, 900))
-      }
-      if (metadataHasMore) throw new Error('La identificación quedó pendiente. Vuelve a pulsar Actualizar plataformas para continuar.')
-
-      let offset = 0
-      let processed = 0
-      let failed = 0
-      let missingTmdb = 0
-      let hasMore = true
-      let calls = 0
-      while (hasMore && calls < 100) {
-        const { data, error } = await supabase.functions.invoke('streaming-sync', {
-          body: { countryCode: COUNTRY, editionYear: Number(selectedEdition), offset, limit: 20 },
-        })
-        if (error) throw error
-        if (!data?.success) throw new Error(data?.error || 'Falló la sincronización de plataformas.')
-        processed += Number(data.processed || 0)
-        failed += Array.isArray(data.failures) ? data.failures.length : 0
-        missingTmdb = Number(data.missing_tmdb || missingTmdb)
-        offset = Number(data.nextOffset ?? offset + Number(data.processed || 0))
-        hasMore = Boolean(data.hasMore)
-        setSyncMessage(`Disponibilidad en Perú: ${processed} películas consultadas en TMDB...`)
-        calls++
-      }
-      if (hasMore) throw new Error('La actualización quedó pendiente. Vuelve a pulsar Actualizar plataformas para continuar.')
-      await loadCatalog()
-      const unmatchedCount = metadataUnmatched.length
-      setSyncMessage(`Oscar ${selectedEdition}: ${processed} películas consultadas; ${metadataMatched} fichas TMDB completadas; ${missingTmdb} siguen sin identificación; ${failed} errores de consulta de plataformas${unmatchedCount ? `; ${unmatchedCount} títulos requieren revisión de coincidencia` : ''}.`)
-    } catch (error) {
-      console.error('Error sincronizando streaming:', error)
-      setSyncMessage(error.message || 'No se pudo actualizar el streaming.')
-      await loadCatalog()
-    } finally {
-      setSyncingStreaming(false)
-    }
+    } catch (error) { console.error(error); alert(error.message || 'No se pudo actualizar el seguimiento compartido.') }
+    finally { setSavingMovie(null) }
   }
 
   async function logout() { await supabase.auth.signOut() }
@@ -703,6 +659,7 @@ export default function App() {
         </a>
         <div className="topbar-actions">
           <span className="edition-pill rounded-full border border-amber-200/20 bg-amber-200/[0.045] px-4 py-2 text-[10px] font-bold text-amber-100 shadow-lg shadow-amber-950/10"><span className="live-dot" /> TEMPORADA {upcomingCeremony.year}</span>
+          <button className={`community-nav ${selectedCommunityId ? 'active' : ''}`} onClick={() => setShowCommunity(true)}><Users size={17} /><span>Comunidad</span>{selectedCommunityId && <i />}</button>
           <button className="logout-button rounded-xl border border-white/10 px-3 py-2 transition-all hover:border-white/20 hover:bg-white/[0.06]" onClick={logout}><LogOut size={16} /><span>Salir</span></button>
         </div>
       </header>
@@ -710,6 +667,7 @@ export default function App() {
       <section id="inicio" className="hero-countdown relative isolate overflow-hidden border-b border-white/10 bg-[radial-gradient(ellipse_at_50%_40%,rgba(217,170,82,0.18),transparent_42%),linear-gradient(135deg,#09090b_0%,#111016_48%,#070709_100%)]">
         <div className="hero-glow pointer-events-none" /><div className="hero-orbit pointer-events-none" aria-hidden="true" />
         <div className="hero-content relative z-10 mx-auto max-w-5xl px-4">
+          <p className="welcome-greeting">¡Hola, <strong>{greetingName}</strong>! Qué bueno tenerte aquí.</p>
           <div className="eyebrow mx-auto inline-flex items-center rounded-full border border-amber-300/20 bg-amber-300/[0.06] px-4 py-2 text-[10px] font-bold tracking-[0.28em] text-amber-200 shadow-lg shadow-amber-950/20 backdrop-blur-xl"><Sparkles size={14} /> {ordinalEdition(upcomingCeremony.ceremonyNumber || upcomingCeremony.year - 1928)} · ACADEMY AWARDS</div>
           <h1 className="drop-shadow-[0_12px_45px_rgba(0,0,0,0.65)]">THE FINAL<br /><em className="bg-gradient-to-r from-amber-100 via-yellow-300 to-amber-600 bg-clip-text text-transparent">COUNTDOWN</em></h1>
           <p className="hero-copy mx-auto max-w-2xl text-base leading-8 text-zinc-300 sm:text-lg">Cada película cuenta. Prepárate para la noche más importante del cine.</p>
@@ -732,17 +690,11 @@ export default function App() {
 
       <section className="dashboard-section relative mx-auto w-full max-w-[1440px] px-5 sm:px-8 lg:px-12">
         <div className="section-heading flex flex-col items-start justify-between gap-5 xl:flex-row xl:items-end"><div><span className="section-kicker">TU TEMPORADA</span><h2>Tu carrera hacia los Oscar</h2></div>
-          <div className="flex flex-wrap gap-2">
-            <button className="refresh-button rounded-xl border border-amber-200/20 bg-gradient-to-r from-amber-300/[0.09] to-orange-400/[0.04] px-4 py-3 text-xs font-semibold text-amber-100 shadow-lg shadow-black/20 transition-all duration-300 hover:-translate-y-0.5 hover:border-amber-200/50 hover:bg-amber-200/10 hover:shadow-amber-950/20 disabled:cursor-not-allowed disabled:opacity-40" onClick={loadCatalog} disabled={loadingCatalog || syncingAwards || syncingShortlists || syncingStreaming}><RefreshCw size={15} className={loadingCatalog ? 'animate-spin' : ''} /> Actualizar</button>
-            <button className="refresh-button rounded-xl border border-amber-200/20 bg-gradient-to-r from-amber-300/[0.09] to-orange-400/[0.04] px-4 py-3 text-xs font-semibold text-amber-100 shadow-lg shadow-black/20 transition-all duration-300 hover:-translate-y-0.5 hover:border-amber-200/50 hover:bg-amber-200/10 hover:shadow-amber-950/20 disabled:cursor-not-allowed disabled:opacity-40" onClick={syncShortlists} disabled={syncingShortlists || syncingAwards || syncingStreaming}><Award size={15} className={syncingShortlists ? 'animate-pulse' : ''} /> {syncingShortlists && !syncingAwards ? 'Buscando preselecciones...' : `Comprobar preselecciones ${selectedEdition}`}</button>
-            <button className="refresh-button rounded-xl border border-amber-200/20 bg-gradient-to-r from-amber-300/[0.09] to-orange-400/[0.04] px-4 py-3 text-xs font-semibold text-amber-100 shadow-lg shadow-black/20 transition-all duration-300 hover:-translate-y-0.5 hover:border-amber-200/50 hover:bg-amber-200/10 hover:shadow-amber-950/20 disabled:cursor-not-allowed disabled:opacity-40" onClick={syncAwards} disabled={syncingAwards || syncingStreaming || syncingShortlists}><Award size={15} className={syncingAwards ? 'animate-pulse' : ''} /> {syncingAwards ? 'Sincronizando premios...' : 'Sincronizar premios e historial'}</button>
-            <button className="refresh-button rounded-xl border border-amber-200/20 bg-gradient-to-r from-amber-300/[0.09] to-orange-400/[0.04] px-4 py-3 text-xs font-semibold text-amber-100 shadow-lg shadow-black/20 transition-all duration-300 hover:-translate-y-0.5 hover:border-amber-200/50 hover:bg-amber-200/10 hover:shadow-amber-950/20 disabled:cursor-not-allowed disabled:opacity-40" onClick={syncStreaming} disabled={!edition || syncingStreaming || syncingAwards || syncingShortlists}><Tv size={15} className={syncingStreaming ? 'animate-pulse' : ''} /> {syncingStreaming ? 'Actualizando plataformas...' : 'Actualizar plataformas'}</button>
-          </div>
+
         </div>
-        {syncMessage && <p className="catalog-message rounded-2xl border border-amber-200/15 bg-gradient-to-r from-amber-300/[0.08] to-transparent px-5 py-4 text-sm leading-6 text-amber-100 shadow-lg shadow-black/20" role="status">{syncMessage}</p>}
         <div className="stats-grid grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-5">
           <div className="stat-card group relative overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.07] via-zinc-900/90 to-black p-6 shadow-xl shadow-black/20 transition-all duration-300 hover:-translate-y-1 hover:border-amber-200/25"><span>PELÍCULAS EN LISTA</span><strong>{stats.total}</strong><small>{editionDisplayLabel}</small></div>
-          <div className="stat-card group relative overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.07] via-zinc-900/90 to-black p-6 shadow-xl shadow-black/20 transition-all duration-300 hover:-translate-y-1 hover:border-amber-200/25"><span>PELÍCULAS VISTAS</span><strong>{stats.seen}</strong><small>Tu colección completada</small></div>
+          <div className="stat-card group relative overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.07] via-zinc-900/90 to-black p-6 shadow-xl shadow-black/20 transition-all duration-300 hover:-translate-y-1 hover:border-amber-200/25"><span>PELÍCULAS VISTAS</span><strong>{stats.seen}</strong><small>{selectedCommunityId ? `Progreso de ${communities.find((item) => item.id === selectedCommunityId)?.name || 'la comunidad'}` : 'Tu colección completada'}</small></div>
           <div className="stat-card group relative overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.07] via-zinc-900/90 to-black p-6 shadow-xl shadow-black/20 transition-all duration-300 hover:-translate-y-1 hover:border-amber-200/25"><span>VIENDO</span><strong>{stats.watching}</strong><small>Actualmente en reproducción</small></div>
           <div className="stat-card group relative overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.07] via-zinc-900/90 to-black p-6 shadow-xl shadow-black/20 transition-all duration-300 hover:-translate-y-1 hover:border-amber-200/25"><span>PROGRESO</span><strong>{progress}<i>%</i></strong><div className="progress-track"><span style={{ width: `${progress}%` }} /></div></div>
         </div>
@@ -750,7 +702,7 @@ export default function App() {
 
       <section className="catalog-section relative mx-auto w-full max-w-[1440px] px-5 sm:px-8 lg:px-12" id="catalogo">
         <div className="catalog-title-row flex flex-col items-start justify-between gap-6 lg:flex-row lg:items-end">
-          <div><span className="section-kicker">DESCUBRE Y ORGANIZA</span><h2>Tu mapa cinematográfico</h2><p>El año del Oscar es el de la ceremonia; el año de películas corresponde al periodo de elegibilidad. La temporada y la cuenta regresiva avanzan según las ediciones registradas. Las películas ganadoras se destacan automáticamente cuando se sincronizan los resultados oficiales. Filtra por plataforma o tipo de nominación para explorar cada catálogo.</p></div>
+          <div><span className="section-kicker">DESCUBRE Y ORGANIZA</span><h2>Tu mapa cinematográfico</h2><p>El año del Oscar es el de la ceremonia; el año de películas corresponde al periodo de elegibilidad. La temporada y la cuenta regresiva avanzan según las ediciones registradas. Las películas ganadoras se destacan automáticamente cuando se sincronizan los resultados oficiales. Filtra por plataforma o categoría específica de nominación para explorar cada catálogo.</p></div>
           <label className="edition-select-wrap rounded-xl border border-white/10 bg-zinc-950/80 px-4 py-3 shadow-xl shadow-black/20 transition-colors hover:border-amber-200/30"><Award size={16} /><select value={selectedEdition} onChange={(event) => { setEditionManuallySelected(true); setSelectedEdition(event.target.value) }}>
             {editionOptions.map((item) => <option key={item.id} value={item.year}>Oscar {item.year} · películas {item.award_year ?? item.year - 1}{item.is_placeholder ? ' · próxima temporada' : ''}</option>)}
           </select></label>
@@ -761,11 +713,9 @@ export default function App() {
           <select className="filter-select rounded-xl border border-white/10 bg-zinc-950/80 transition-all hover:border-amber-300/30 focus:border-amber-300/50 focus:outline-none focus:ring-4 focus:ring-amber-300/10" value={selectedStatus} onChange={(event) => setSelectedStatus(event.target.value)}>
             <option value="all">Todos los estados</option><option value="pending">Pendientes</option><option value="watching">Viendo</option><option value="seen">Vistas</option>
           </select>
-          <select className="filter-select rounded-xl border border-white/10 bg-zinc-950/80 transition-all hover:border-amber-300/30 focus:border-amber-300/50 focus:outline-none focus:ring-4 focus:ring-amber-300/10" value={selectedNominationType} onChange={(event) => setSelectedNominationType(event.target.value)} aria-label="Filtrar por tipo de nominación">
-            <option value="all">Todos los tipos de nominación</option>
-            <option value="shortlist">Preseleccionadas</option>
-            <option value="official">Nominadas oficialmente</option>
-            <option value="winner">🏆 Ganadoras</option>
+          <select className="filter-select rounded-xl border border-white/10 bg-zinc-950/80 transition-all hover:border-amber-300/30 focus:border-amber-300/50 focus:outline-none focus:ring-4 focus:ring-amber-300/10" value={selectedCategoryId} onChange={(event) => setSelectedCategoryId(event.target.value)} aria-label="Filtrar por categoría de nominación">
+            <option value="all">Todas las categorías</option>
+            {editionCategoryOptions.map((category) => <option key={category.id} value={category.id}>{translateCategory(category.name)}</option>)}
           </select>
           <select className="filter-select rounded-xl border border-white/10 bg-zinc-950/80 transition-all hover:border-amber-300/30 focus:border-amber-300/50 focus:outline-none focus:ring-4 focus:ring-amber-300/10" value={selectedPlatform} onChange={(event) => setSelectedPlatform(event.target.value)}>
             <option value="all">Todas las plataformas</option>
@@ -776,7 +726,7 @@ export default function App() {
 
         {catalogError && <div className="catalog-message error-message rounded-2xl border border-rose-400/20 bg-rose-400/[0.06] px-4 py-3 text-sm text-rose-200">{catalogError}</div>}
         {loadingCatalog ? <div className="catalog-loading flex min-h-64 flex-col items-center justify-center gap-4 text-amber-200"><LoaderCircle className="animate-spin" /> Cargando catálogo...</div> : editionMovies.length === 0 ? (
-          <div className="empty-state rounded-3xl border border-dashed border-amber-200/20 bg-gradient-to-br from-zinc-900/80 to-black px-6 py-16 text-center shadow-2xl shadow-black/30"><Clapperboard size={34} /><h3>{isPlaceholderEdition ? `Oscar ${selectedEdition}: próxima temporada` : 'La cartelera se está preparando'}</h3><p>{isPlaceholderEdition ? 'La temporada ya está preparada en el selector. Las películas aparecerán cuando la Academia publique las listas oficiales y se incorporen a la base de datos.' : 'Usa “Sincronizar premios” para importar el historial y los resultados oficiales.'}</p></div>
+          <div className="empty-state rounded-3xl border border-dashed border-amber-200/20 bg-gradient-to-br from-zinc-900/80 to-black px-6 py-16 text-center shadow-2xl shadow-black/30"><Clapperboard size={34} /><h3>{isPlaceholderEdition ? `Oscar ${selectedEdition}: próxima temporada` : 'La cartelera se está preparando'}</h3><p>{isPlaceholderEdition ? 'La temporada ya está preparada en el selector. Las películas aparecerán cuando la Academia publique las listas oficiales y se incorporen a la base de datos.' : 'El catálogo se actualizará automáticamente cuando se publiquen nuevos datos oficiales.'}</p></div>
         ) : visibleMovies.length === 0 ? (
           <div className="empty-state rounded-3xl border border-dashed border-amber-200/20 bg-gradient-to-br from-zinc-900/80 to-black px-6 py-16 text-center shadow-2xl shadow-black/30"><CircleHelp size={32} /><h3>No encontramos películas</h3><p>Prueba cambiando los filtros o el texto de búsqueda.</p></div>
         ) : <>
@@ -786,26 +736,27 @@ export default function App() {
             {hasShortlist && <span className="legend-shortlist"><i /> Lista de preselección</span>}
             <span className="country-label"><Tv size={14} /> DISPONIBILIDAD EN PERÚ</span>
           </div>
-          {displayedPlatformGroups.length === 0 && displayedUnavailable.length === 0 && displayedPendingMetadata.length === 0 && <div className="catalog-message">No hay plataformas registradas para esta edición. Pulsa <strong>Actualizar plataformas</strong> para consultar la disponibilidad en Perú.</div>}
+          {displayedPlatformGroups.length === 0 && displayedUnavailable.length === 0 && displayedPendingMetadata.length === 0 && <div className="catalog-message">No hay plataformas registradas para esta edición. La disponibilidad se consulta automáticamente cada semana.</div>}
           {displayedPlatformGroups.map((group) => (
             <section className="platform-section rounded-3xl border border-white/[0.06] bg-gradient-to-br from-white/[0.025] via-zinc-950/30 to-transparent p-3 shadow-2xl shadow-black/20 sm:p-5" key={group.name}>
               <div className="platform-heading flex items-center gap-4 rounded-2xl border border-white/[0.06] bg-white/[0.025] p-4 backdrop-blur-xl"><div className="platform-icon grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-2xl border border-amber-200/20 bg-gradient-to-br from-amber-200/15 to-orange-500/[0.04] text-amber-100 shadow-lg shadow-amber-950/10">{group.logoPath ? <img src={`${TMDB_LOGO}${group.logoPath}`} alt="" className="h-8 w-8 object-contain" loading="lazy" /> : <Tv size={18} />}</div><div><h3>{group.name}</h3><p>{group.movies.length} {group.movies.length === 1 ? 'película' : 'películas'} disponibles</p></div><span className="platform-line" /><a href={`#plataforma-${group.name.replace(/[^a-z0-9]/gi, '-')}`}>EXPLORAR <ChevronRight size={14} /></a></div>
               <div className="movies-grid grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5" id={`plataforma-${group.name.replace(/[^a-z0-9]/gi, '-')}`}>
-                {group.movies.map((entry) => <MovieCard key={`${group.name}-${entry.movie.id}`} movie={entry.movie} nominations={entry.movie.nominations} tracking={getTracking(entry.movie.id)} saving={savingMovie === entry.movie.id} onSave={saveTracking} accessTypes={entry.accessTypes} watchUrl={entry.watchUrl} />)}
+                {group.movies.map((entry) => <MovieCard key={`${group.name}-${entry.movie.id}`} movie={entry.movie} nominations={entry.movie.nominations} tracking={getTracking(entry.movie.id)} saving={savingMovie === entry.movie.id} onSave={saveTracking} watched={isMovieWatched(entry.movie.id)} onToggleSeen={toggleMovieSeen} accessTypes={entry.accessTypes} watchUrl={entry.watchUrl} />)}
               </div>
             </section>
           ))}
           {displayedPendingMetadata.length > 0 && <section className="platform-section pending-metadata-section rounded-3xl border border-dashed border-amber-200/15 bg-gradient-to-br from-amber-300/[0.035] to-transparent p-3 sm:p-5">
             <div className="platform-heading flex items-center gap-4 rounded-2xl border border-white/[0.06] bg-white/[0.025] p-4 backdrop-blur-xl"><div className="platform-icon muted grid h-12 w-12 shrink-0 place-items-center rounded-2xl border border-white/10 bg-white/[0.035] text-zinc-400"><CircleHelp size={18} /></div><div><h3>Pendiente de ficha TMDB</h3><p>{displayedPendingMetadata.length} {displayedPendingMetadata.length === 1 ? 'película aún no tiene identificación' : 'películas aún no tienen identificación'} en TMDB; no se puede consultar su disponibilidad hasta resolverla.</p></div><span className="platform-line" /></div>
-            <div className="movies-grid grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">{displayedPendingMetadata.map((movie) => <MovieCard key={`pending-tmdb-${movie.id}`} movie={movie} nominations={movie.nominations} tracking={getTracking(movie.id)} saving={savingMovie === movie.id} onSave={saveTracking} />)}</div>
+            <div className="movies-grid grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">{displayedPendingMetadata.map((movie) => <MovieCard key={`pending-tmdb-${movie.id}`} movie={movie} nominations={movie.nominations} tracking={getTracking(movie.id)} saving={savingMovie === movie.id} onSave={saveTracking} watched={isMovieWatched(movie.id)} onToggleSeen={toggleMovieSeen} />)}</div>
           </section>}
           {displayedUnavailable.length > 0 && <section className="platform-section unavailable-section rounded-3xl border border-white/[0.06] bg-gradient-to-br from-white/[0.02] to-transparent p-3 sm:p-5">
             <div className="platform-heading flex items-center gap-4 rounded-2xl border border-white/[0.06] bg-white/[0.025] p-4 backdrop-blur-xl"><div className="platform-icon muted grid h-12 w-12 shrink-0 place-items-center rounded-2xl border border-white/10 bg-white/[0.035] text-zinc-400"><CircleHelp size={18} /></div><div><h3>Sin disponibilidad confirmada</h3><p>{displayedUnavailable.length} {displayedUnavailable.length === 1 ? 'película' : 'películas'} sin plataforma confirmada en Perú</p></div><span className="platform-line" /></div>
-            <div className="movies-grid grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">{displayedUnavailable.map((movie) => <MovieCard key={`unavailable-${movie.id}`} movie={movie} nominations={movie.nominations} tracking={getTracking(movie.id)} saving={savingMovie === movie.id} onSave={saveTracking} />)}</div>
+            <div className="movies-grid grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">{displayedUnavailable.map((movie) => <MovieCard key={`unavailable-${movie.id}`} movie={movie} nominations={movie.nominations} tracking={getTracking(movie.id)} saving={savingMovie === movie.id} onSave={saveTracking} watched={isMovieWatched(movie.id)} onToggleSeen={toggleMovieSeen} />)}</div>
           </section>}
         </>}
       </section>
 
+      <CommunityModal open={showCommunity} onClose={() => setShowCommunity(false)} communities={communities} selectedCommunityId={selectedCommunityId} onSelect={setSelectedCommunityId} onRefresh={loadCommunities} userId={session.user.id} />
       <footer className="app-footer border-t border-white/10 bg-gradient-to-b from-zinc-950 to-black px-5 py-14 text-center"><div className="footer-brand"><Film size={17} /> OSCARTRACKER</div><p>Una temporada. Todas las películas. Tu propia historia.</p><small>Disponibilidad en Perú: TMDB · JustWatch. Datos de películas: TMDB.</small><a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer">Este producto utiliza la API de TMDB, pero no está respaldado ni certificado por TMDB.</a></footer>
     </main>
   )

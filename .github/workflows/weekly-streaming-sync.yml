@@ -29,7 +29,7 @@ jobs:
             if (!process.env[key]) throw new Error(`Falta el secreto de GitHub: ${key}`);
           }
           const endpoint = `${process.env.SUPABASE_URL.replace(/\/$/, '')}/functions/v1/oscar-sync`;
-          let startPage = 77;
+          let startPage = 1;
           let completedPages = 0;
           let rateLimitRetries = 0;
           while (completedPages < 500) {

@@ -1,0 +1,119 @@
+name: OscarTracker - Actualización semanal de plataformas
+
+on:
+  schedule:
+    - cron: "0 9 * * 1" # Lunes 04:00 en Perú (UTC-5)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oscartracker-weekly-streaming
+  cancel-in-progress: false
+
+jobs:
+  refresh-platforms:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Sincronizar ceremonias, nominaciones y ganadores
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_CRON_SECRET: ${{ secrets.SUPABASE_CRON_SECRET }}
+        run: |
+          node --input-type=module <<'NODE'
+          const required = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_CRON_SECRET'];
+          for (const key of required) {
+            if (!process.env[key]) throw new Error(`Falta el secreto de GitHub: ${key}`);
+          }
+          const endpoint = `${process.env.SUPABASE_URL.replace(/\/$/, '')}/functions/v1/oscar-sync`;
+          let startPage = 1;
+          let completedPages = 0;
+          let rateLimitRetries = 0;
+          while (completedPages < 500) {
+            const response = await fetch(endpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'apikey': process.env.SUPABASE_ANON_KEY,
+                'Authorization': `Bearer ${process.env.SUPABASE_ANON_KEY}`,
+                'x-cron-secret': process.env.SUPABASE_CRON_SECRET,
+              },
+              body: JSON.stringify({ startPage, pages: 1 }),
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok || !payload.success) {
+              throw new Error(`oscar-sync falló en página ${startPage}: ${payload.error || response.statusText}`);
+            }
+            if (payload.paused && payload.rate_limited) {
+              rateLimitRetries++;
+              if (rateLimitRetries > 8) throw new Error(`OscarBase mantuvo el límite activo desde la página ${startPage}.`);
+              const waitMs = Math.max(5000, Math.min(300000, Number(payload.retry_after_ms) || 60000));
+              console.log(`OscarBase limitó temporalmente la consulta. Esperando ${Math.ceil(waitMs / 1000)} s.`);
+              await new Promise(resolve => setTimeout(resolve, waitMs));
+              continue;
+            }
+            rateLimitRetries = 0;
+            const done = Number(payload.completed_pages || 0);
+            if (!done) throw new Error(`oscar-sync no avanzó desde la página ${startPage}.`);
+            completedPages += done;
+            startPage = Number(payload.next_page) || startPage + done;
+            console.log(`Historial sincronizado: página ${startPage - 1}; ${completedPages} páginas en esta ejecución.`);
+            if (!payload.has_more) break;
+            await new Promise(resolve => setTimeout(resolve, 1300));
+          }
+          if (completedPages >= 500) throw new Error('Se alcanzó el límite de seguridad de 500 páginas. Ejecuta otra vez para continuar.');
+          console.log(`Sincronización de resultados terminada. Páginas procesadas: ${completedPages}.`);
+          NODE
+
+      - name: Consultar disponibilidad de todas las películas con ficha TMDB
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_CRON_SECRET: ${{ secrets.SUPABASE_CRON_SECRET }}
+        run: |
+          node --input-type=module <<'NODE'
+          const required = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_CRON_SECRET'];
+          for (const key of required) {
+            if (!process.env[key]) throw new Error(`Falta el secreto de GitHub: ${key}`);
+          }
+
+          const endpoint = `${process.env.SUPABASE_URL.replace(/\/$/, '')}/functions/v1/streaming-sync`;
+          let offset = 0;
+          let totalProcessed = 0;
+          let totalFailures = 0;
+          let hasMore = true;
+          let batches = 0;
+
+          while (hasMore) {
+            const response = await fetch(endpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'apikey': process.env.SUPABASE_ANON_KEY,
+                'Authorization': `Bearer ${process.env.SUPABASE_ANON_KEY}`,
+                'x-cron-secret': process.env.SUPABASE_CRON_SECRET,
+              },
+              body: JSON.stringify({ countryCode: 'PE', offset, limit: 25 }),
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok || !payload.success) {
+              throw new Error(`streaming-sync falló en offset ${offset}: ${payload.error || response.statusText}`);
+            }
+
+            totalProcessed += Number(payload.processed || 0);
+            totalFailures += Array.isArray(payload.failures) ? payload.failures.length : 0;
+            offset = Number(payload.nextOffset ?? offset + Number(payload.processed || 0));
+            hasMore = Boolean(payload.hasMore);
+            batches++;
+            console.log(`Lote ${batches}: ${totalProcessed}/${payload.total_movies} películas consultadas; errores acumulados: ${totalFailures}.`);
+            if (hasMore && Number(payload.processed || 0) === 0) {
+              throw new Error('La sincronización no avanzó; se detiene para evitar un bucle infinito.');
+            }
+          }
+
+          console.log(`Actualización semanal terminada. Películas: ${totalProcessed}. Errores: ${totalFailures}. Lotes: ${batches}.`);
+          if (totalFailures > 0) process.exitCode = 1;
+          NODE

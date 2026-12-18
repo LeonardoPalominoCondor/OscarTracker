@@ -2,7 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-secret",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -50,16 +50,23 @@ Deno.serve(async (req) => {
 
   try {
     const authorization = req.headers.get("Authorization");
-    if (!authorization?.startsWith("Bearer ")) return json({ error: "Debes iniciar sesión." }, 401);
+    const cronHeader = req.headers.get("x-cron-secret");
+    const expectedCronSecret = (Deno.env.get("CRON_SECRET") || "").trim();
+    const isCron = cronHeader !== null;
+    if (isCron && !expectedCronSecret) return json({ error: "CRON_SECRET no está configurado en Supabase." }, 500);
+    if (isCron && (cronHeader || "").trim() !== expectedCronSecret) return json({ error: "Secreto cron inválido." }, 403);
     const url = Deno.env.get("SUPABASE_URL");
     const anon = Deno.env.get("SUPABASE_ANON_KEY");
     const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const tmdbToken = Deno.env.get("TMDB_ACCESS_TOKEN");
     if (!url || !anon || !service || !tmdbToken) return json({ error: "Faltan variables de entorno de Supabase o TMDB_ACCESS_TOKEN." }, 500);
 
-    const auth = createClient(url, anon, { global: { headers: { Authorization: authorization } }, auth: { persistSession: false, autoRefreshToken: false } });
-    const { data: authData, error: authError } = await auth.auth.getUser();
-    if (authError || !authData.user) return json({ error: "Sesión no válida." }, 401);
+    if (!isCron) {
+      if (!authorization?.startsWith("Bearer ")) return json({ error: "Debes iniciar sesión." }, 401);
+      const auth = createClient(url, anon, { global: { headers: { Authorization: authorization } }, auth: { persistSession: false, autoRefreshToken: false } });
+      const { data: authData, error: authError } = await auth.auth.getUser();
+      if (authError || !authData.user) return json({ error: "Sesión no válida." }, 401);
+    }
     const admin = createClient(url, service, { auth: { persistSession: false, autoRefreshToken: false } });
 
     const body = await req.json().catch(() => ({}));

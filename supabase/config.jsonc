@@ -520,6 +520,12 @@
       "import_map": "./functions/streaming-sync/deno.json",
       "entrypoint": "./functions/streaming-sync/index.ts"
     },
+    "shortlist-sync": {
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/shortlist-sync/deno.json",
+      "entrypoint": "./functions/shortlist-sync/index.ts"
+    },
     "shortlist-metadata-sync": {
       "enabled": true,
       "verify_jwt": false,

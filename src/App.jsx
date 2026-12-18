@@ -511,26 +511,28 @@ export default function App() {
   }
 
   async function performShortlistSync() {
-    if (Number(selectedEdition) !== 2027) throw new Error(`La lista de preselección de Oscar ${selectedEdition} aún no está incorporada. No se importarán por error los títulos de 2027 en otra edición.`)
+    const editionYear = Number(selectedEdition)
     const { data, error } = await supabase.functions.invoke('shortlist-sync', {
-      body: { editionYear: 2027 },
+      body: { editionYear },
     })
     if (error) throw error
-    if (!data?.success) throw new Error(data?.error || 'No se pudieron importar las preseleccionadas de 2027.')
-    await loadCatalog()
+    if (!data?.success) throw new Error(data?.error || `No se pudieron consultar las preselecciones de ${editionYear}.`)
+    if (data.published) await loadCatalog()
     return data
   }
 
   async function syncShortlists() {
     if (syncingShortlists || syncingAwards || syncingStreaming) return
     setSyncingShortlists(true)
-    setSyncMessage('Importando las listas oficiales de preselección de los Oscar 2027...')
+    setSyncMessage(`Buscando la publicación oficial de preselecciones de los Oscar ${selectedEdition}...`)
     try {
       const data = await performShortlistSync()
-      setSyncMessage(`Preselecciones 2027: ${data.unique_titles} títulos y ${data.associations} asociaciones en ${data.categories} categorías. Sin ficha TMDB: ${data.without_tmdb}; igualmente aparecen en el catálogo.`)
+      setSyncMessage(data.published
+        ? `Preselecciones oficiales ${selectedEdition}: ${data.unique_titles} títulos y ${data.associations} asociaciones en ${data.categories} categorías. Sin ficha TMDB: ${data.without_tmdb}; igualmente aparecen en el catálogo.`
+        : `La Academia todavía no ha publicado las preselecciones oficiales de ${selectedEdition}. No se importó ninguna lista de otra edición.`)
     } catch (error) {
-      console.error('Error importando shortlists 2027:', error)
-      setSyncMessage(`No se pudieron importar las preselecciones 2027: ${error.message || 'Error desconocido'}`)
+      console.error(`Error importando shortlists ${selectedEdition}:`, error)
+      setSyncMessage(`No se pudieron importar las preselecciones ${selectedEdition}: ${error.message || 'Error desconocido'}`)
     } finally {
       setSyncingShortlists(false)
     }
@@ -542,14 +544,17 @@ export default function App() {
     setSyncingShortlists(true)
     let startPage = awardNextPage
     let shortlistData = null
-    setSyncMessage(Number(selectedEdition) === 2027 ? 'Importando las preselecciones oficiales de 2027 y el historial...' : `Sincronizando el historial oficial para preparar la temporada ${selectedEdition}...`)
+    setSyncMessage(Number(selectedEdition) >= 2027 ? `Comprobando preselecciones oficiales de ${selectedEdition} y sincronizando el historial...` : `Sincronizando el historial oficial para preparar la temporada ${selectedEdition}...`)
     try {
-      // La lista 2027 está incorporada en el proyecto. No reutilizarla para años futuros.
-      if (Number(selectedEdition) === 2027) {
+      // La función consulta la fuente oficial de la edición seleccionada. Si aún
+      // no existe el comunicado, no crea listas ni reutiliza datos de otro año.
+      if (Number(selectedEdition) >= 2027) {
         shortlistData = await performShortlistSync()
-        setSyncMessage(`Preselecciones 2027 guardadas (${shortlistData.categories} categorías). Ahora se sincroniza el historial desde la página ${startPage}...`)
+        setSyncMessage(shortlistData.published
+          ? `Preselecciones oficiales ${selectedEdition} guardadas (${shortlistData.categories} categorías). Ahora se sincroniza el historial desde la página ${startPage}...`
+          : `La Academia aún no publicó las preselecciones ${selectedEdition}. Se continúa con el historial desde la página ${startPage}...`)
       } else {
-        setSyncMessage(`Sincronizando resultados históricos y ganadores desde la página ${startPage}. Las preselecciones de ${selectedEdition} se incorporarán cuando exista su publicación oficial.`)
+        setSyncMessage(`Sincronizando resultados históricos y ganadores desde la página ${startPage}...`)
       }
       let totalPages = 0
       let hasMorePages = true
@@ -601,19 +606,19 @@ export default function App() {
       setAwardNextPage(1)
       window.localStorage.removeItem('oscarTrackerAwardNextPage')
 
-      setSyncMessage(shortlistData
-        ? `Sincronización completada. Oscar 2027: ${shortlistData.unique_titles} títulos y ${shortlistData.associations} asociaciones en ${shortlistData.categories} categorías. Historial de OscarBase actualizado.`
-        : `Historial de OscarBase actualizado. Los resultados oficiales y las victorias ya están sincronizados; las preselecciones de Oscar ${selectedEdition} se importarán cuando se publique la lista oficial.`)
+      setSyncMessage(shortlistData?.published
+        ? `Sincronización completada. Oscar ${selectedEdition}: ${shortlistData.unique_titles} títulos y ${shortlistData.associations} asociaciones en ${shortlistData.categories} categorías. Historial de OscarBase actualizado.`
+        : `Historial de OscarBase actualizado. Los resultados oficiales y las victorias ya están sincronizados; las preselecciones de Oscar ${selectedEdition} se importarán cuando la Academia publique la lista oficial.`)
       await loadCatalog()
     } catch (error) {
       console.error('Error sincronizando premios:', error)
       const detail = error.message || 'No se pudo completar la sincronización.'
-      setSyncMessage(shortlistData
-        ? `Las preselecciones oficiales de 2027 ya están guardadas y visibles. La sincronización del historial quedó pendiente: ${detail}`
+      setSyncMessage(shortlistData?.published
+        ? `Las preselecciones oficiales de ${selectedEdition} ya están guardadas y visibles. La sincronización del historial quedó pendiente: ${detail}`
         : `La sincronización del historial quedó pendiente: ${detail}`)
       // Recargar incluso si el histórico se pausa o falla: las shortlists
       // ya se han guardado antes de empezar a consultar OscarBase.
-      if (shortlistData) await loadCatalog()
+      if (shortlistData?.published) await loadCatalog()
     } finally {
       setSyncingAwards(false)
       setSyncingShortlists(false)
@@ -729,7 +734,7 @@ export default function App() {
         <div className="section-heading flex flex-col items-start justify-between gap-5 xl:flex-row xl:items-end"><div><span className="section-kicker">TU TEMPORADA</span><h2>Tu carrera hacia los Oscar</h2></div>
           <div className="flex flex-wrap gap-2">
             <button className="refresh-button rounded-xl border border-amber-200/20 bg-gradient-to-r from-amber-300/[0.09] to-orange-400/[0.04] px-4 py-3 text-xs font-semibold text-amber-100 shadow-lg shadow-black/20 transition-all duration-300 hover:-translate-y-0.5 hover:border-amber-200/50 hover:bg-amber-200/10 hover:shadow-amber-950/20 disabled:cursor-not-allowed disabled:opacity-40" onClick={loadCatalog} disabled={loadingCatalog || syncingAwards || syncingShortlists || syncingStreaming}><RefreshCw size={15} className={loadingCatalog ? 'animate-spin' : ''} /> Actualizar</button>
-            <button className="refresh-button rounded-xl border border-amber-200/20 bg-gradient-to-r from-amber-300/[0.09] to-orange-400/[0.04] px-4 py-3 text-xs font-semibold text-amber-100 shadow-lg shadow-black/20 transition-all duration-300 hover:-translate-y-0.5 hover:border-amber-200/50 hover:bg-amber-200/10 hover:shadow-amber-950/20 disabled:cursor-not-allowed disabled:opacity-40" onClick={syncShortlists} disabled={selectedEdition !== '2027' || syncingShortlists || syncingAwards || syncingStreaming}><Award size={15} className={syncingShortlists ? 'animate-pulse' : ''} /> {syncingShortlists && !syncingAwards ? 'Importando preselecciones...' : selectedEdition === '2027' ? 'Actualizar preselecciones 2027' : `Preselecciones ${selectedEdition}: pendientes de fuente oficial`}</button>
+            <button className="refresh-button rounded-xl border border-amber-200/20 bg-gradient-to-r from-amber-300/[0.09] to-orange-400/[0.04] px-4 py-3 text-xs font-semibold text-amber-100 shadow-lg shadow-black/20 transition-all duration-300 hover:-translate-y-0.5 hover:border-amber-200/50 hover:bg-amber-200/10 hover:shadow-amber-950/20 disabled:cursor-not-allowed disabled:opacity-40" onClick={syncShortlists} disabled={syncingShortlists || syncingAwards || syncingStreaming}><Award size={15} className={syncingShortlists ? 'animate-pulse' : ''} /> {syncingShortlists && !syncingAwards ? 'Buscando preselecciones...' : `Comprobar preselecciones ${selectedEdition}`}</button>
             <button className="refresh-button rounded-xl border border-amber-200/20 bg-gradient-to-r from-amber-300/[0.09] to-orange-400/[0.04] px-4 py-3 text-xs font-semibold text-amber-100 shadow-lg shadow-black/20 transition-all duration-300 hover:-translate-y-0.5 hover:border-amber-200/50 hover:bg-amber-200/10 hover:shadow-amber-950/20 disabled:cursor-not-allowed disabled:opacity-40" onClick={syncAwards} disabled={syncingAwards || syncingStreaming || syncingShortlists}><Award size={15} className={syncingAwards ? 'animate-pulse' : ''} /> {syncingAwards ? 'Sincronizando premios...' : 'Sincronizar premios e historial'}</button>
             <button className="refresh-button rounded-xl border border-amber-200/20 bg-gradient-to-r from-amber-300/[0.09] to-orange-400/[0.04] px-4 py-3 text-xs font-semibold text-amber-100 shadow-lg shadow-black/20 transition-all duration-300 hover:-translate-y-0.5 hover:border-amber-200/50 hover:bg-amber-200/10 hover:shadow-amber-950/20 disabled:cursor-not-allowed disabled:opacity-40" onClick={syncStreaming} disabled={!edition || syncingStreaming || syncingAwards || syncingShortlists}><Tv size={15} className={syncingStreaming ? 'animate-pulse' : ''} /> {syncingStreaming ? 'Actualizando plataformas...' : 'Actualizar plataformas'}</button>
           </div>

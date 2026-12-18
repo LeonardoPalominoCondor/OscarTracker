@@ -1,4 +1,4 @@
-name: OscarTracker - Actualización semanal de plataformas
+name: OscarTracker - Actualización semanal de premios y plataformas
 
 on:
   schedule:
@@ -25,9 +25,7 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           const required = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_CRON_SECRET'];
-          for (const key of required) {
-            if (!process.env[key]) throw new Error(`Falta el secreto de GitHub: ${key}`);
-          }
+          for (const key of required) if (!process.env[key]) throw new Error(`Falta el secreto de GitHub: ${key}`);
           const endpoint = `${process.env.SUPABASE_URL.replace(/\/$/, '')}/functions/v1/oscar-sync`;
           let startPage = 1;
           let completedPages = 0;
@@ -44,9 +42,7 @@ jobs:
               body: JSON.stringify({ startPage, pages: 1 }),
             });
             const payload = await response.json().catch(() => ({}));
-            if (!response.ok || !payload.success) {
-              throw new Error(`oscar-sync falló en página ${startPage}: ${payload.error || response.statusText}`);
-            }
+            if (!response.ok || !payload.success) throw new Error(`oscar-sync falló en página ${startPage}: ${payload.error || response.statusText}`);
             if (payload.paused && payload.rate_limited) {
               rateLimitRetries++;
               if (rateLimitRetries > 8) throw new Error(`OscarBase mantuvo el límite activo desde la página ${startPage}.`);
@@ -68,6 +64,88 @@ jobs:
           console.log(`Sincronización de resultados terminada. Páginas procesadas: ${completedPages}.`);
           NODE
 
+      - name: Detectar e importar la shortlist publicada por la Academia
+        id: shortlist
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_CRON_SECRET: ${{ secrets.SUPABASE_CRON_SECRET }}
+        run: |
+          node --input-type=module <<'NODE'
+          const required = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_CRON_SECRET'];
+          for (const key of required) if (!process.env[key]) throw new Error(`Falta el secreto de GitHub: ${key}`);
+          const base = process.env.SUPABASE_URL.replace(/\/$/, '');
+          const endpoint = `${base}/functions/v1/shortlist-sync`;
+          // La shortlist de una ceremonia se anuncia en diciembre del año anterior.
+          // Si todavía no existe el comunicado oficial, la función responde published=false.
+          const editionYear = new Date().getUTCFullYear() + 1;
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'apikey': process.env.SUPABASE_ANON_KEY,
+              'Authorization': `Bearer ${process.env.SUPABASE_ANON_KEY}`,
+              'x-cron-secret': process.env.SUPABASE_CRON_SECRET,
+            },
+            body: JSON.stringify({ editionYear }),
+          });
+          const payload = await response.json().catch(() => ({}));
+          if (!response.ok || !payload.success) throw new Error(`shortlist-sync (${editionYear}) falló: ${payload.error || response.statusText}`);
+          if (!payload.published) {
+            console.log(`La Academia aún no publicó la shortlist de ${editionYear}. Se revisará en la siguiente ejecución semanal.`);
+            await import('node:fs/promises').then(fs => fs.appendFile(process.env.GITHUB_OUTPUT, 'published=false\n'));
+            process.exit(0);
+          }
+          console.log(`Shortlist oficial ${editionYear}: ${payload.categories} categorías, ${payload.unique_titles} películas y ${payload.associations} asociaciones. Fuente: ${payload.source}`);
+          console.log(`Sin ficha TMDB: ${payload.without_tmdb}; títulos sin asociación: ${payload.unmatched}.`);
+          await import('node:fs/promises').then(fs => fs.appendFile(process.env.GITHUB_OUTPUT, `published=true\nedition_year=${editionYear}\n`));
+          NODE
+
+      - name: Completar identificadores y fichas TMDB de las preselecciones
+        if: steps.shortlist.outputs.published == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_CRON_SECRET: ${{ secrets.SUPABASE_CRON_SECRET }}
+          EDITION_YEAR: ${{ steps.shortlist.outputs.edition_year }}
+        run: |
+          node --input-type=module <<'NODE'
+          const required = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_CRON_SECRET', 'EDITION_YEAR'];
+          for (const key of required) if (!process.env[key]) throw new Error(`Falta el valor requerido: ${key}`);
+          const endpoint = `${process.env.SUPABASE_URL.replace(/\/$/, '')}/functions/v1/shortlist-metadata-sync`;
+          let afterId = 0;
+          let processed = 0;
+          let matched = 0;
+          let calls = 0;
+          let hasMore = true;
+          let unresolved = 0;
+          while (hasMore && calls < 100) {
+            const response = await fetch(endpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'apikey': process.env.SUPABASE_ANON_KEY,
+                'Authorization': `Bearer ${process.env.SUPABASE_ANON_KEY}`,
+                'x-cron-secret': process.env.SUPABASE_CRON_SECRET,
+              },
+              body: JSON.stringify({ editionYear: Number(process.env.EDITION_YEAR), afterId, limit: 8 }),
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok || !payload.success) throw new Error(`shortlist-metadata-sync falló después del ID ${afterId}: ${payload.error || response.statusText}`);
+            processed += Number(payload.processed || 0);
+            matched += Number(payload.matched || 0);
+            unresolved += (payload.unmatched_titles || []).length + (payload.conflicts || []).length;
+            afterId = Number(payload.nextAfterId ?? afterId);
+            hasMore = Boolean(payload.hasMore);
+            calls++;
+            console.log(`TMDB ${process.env.EDITION_YEAR}: lote ${calls}; procesadas ${processed}; fichas completadas ${matched}; pendientes/revisión ${unresolved}.`);
+            if (hasMore && Number(payload.processed || 0) === 0) throw new Error('La identificación TMDB no avanzó; se detiene para evitar un bucle infinito.');
+            if (hasMore) await new Promise(resolve => setTimeout(resolve, 700));
+          }
+          if (hasMore) throw new Error('Se alcanzó el límite de 100 lotes de metadatos; vuelve a ejecutar el workflow para continuar.');
+          console.log(`Metadatos terminados: ${processed} procesadas, ${matched} identificadas, ${unresolved} requieren revisión.`);
+          NODE
+
       - name: Consultar disponibilidad de todas las películas con ficha TMDB
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -76,17 +154,13 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           const required = ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_CRON_SECRET'];
-          for (const key of required) {
-            if (!process.env[key]) throw new Error(`Falta el secreto de GitHub: ${key}`);
-          }
-
+          for (const key of required) if (!process.env[key]) throw new Error(`Falta el secreto de GitHub: ${key}`);
           const endpoint = `${process.env.SUPABASE_URL.replace(/\/$/, '')}/functions/v1/streaming-sync`;
           let offset = 0;
           let totalProcessed = 0;
           let totalFailures = 0;
           let hasMore = true;
           let batches = 0;
-
           while (hasMore) {
             const response = await fetch(endpoint, {
               method: 'POST',
@@ -99,21 +173,15 @@ jobs:
               body: JSON.stringify({ countryCode: 'PE', offset, limit: 25 }),
             });
             const payload = await response.json().catch(() => ({}));
-            if (!response.ok || !payload.success) {
-              throw new Error(`streaming-sync falló en offset ${offset}: ${payload.error || response.statusText}`);
-            }
-
+            if (!response.ok || !payload.success) throw new Error(`streaming-sync falló en offset ${offset}: ${payload.error || response.statusText}`);
             totalProcessed += Number(payload.processed || 0);
             totalFailures += Array.isArray(payload.failures) ? payload.failures.length : 0;
             offset = Number(payload.nextOffset ?? offset + Number(payload.processed || 0));
             hasMore = Boolean(payload.hasMore);
             batches++;
             console.log(`Lote ${batches}: ${totalProcessed}/${payload.total_movies} películas consultadas; errores acumulados: ${totalFailures}.`);
-            if (hasMore && Number(payload.processed || 0) === 0) {
-              throw new Error('La sincronización no avanzó; se detiene para evitar un bucle infinito.');
-            }
+            if (hasMore && Number(payload.processed || 0) === 0) throw new Error('La sincronización no avanzó; se detiene para evitar un bucle infinito.');
           }
-
           console.log(`Actualización semanal terminada. Películas: ${totalProcessed}. Errores: ${totalFailures}. Lotes: ${batches}.`);
           if (totalFailures > 0) process.exitCode = 1;
           NODE

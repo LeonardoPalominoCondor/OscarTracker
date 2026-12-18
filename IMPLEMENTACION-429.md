@@ -34,3 +34,7 @@ Después reconstruye y publica el frontend con el procedimiento habitual del pro
 
 ## Alcance de los datos 2027
 A fecha de 17 de diciembre de 2026, la Academia ha publicado las preselecciones (shortlists) de 12 categorías, no las nominaciones finales. La aplicación las registra con `nomination_status = shortlist`; no se presentan como nominaciones oficiales. La Academia tiene previsto anunciar las nominaciones el 21 de enero de 2027.
+
+## Actualización posterior
+
+La importación fija de 2027 fue reemplazada por detección del comunicado oficial de cada ceremonia. Consulta `IMPLEMENTACION-AUTOMATIZACION-PRESELECCIONES.md` para el nuevo proceso y los comandos de despliegue. El workflow semanal también ejecuta `shortlist-metadata-sync` automáticamente cuando detecta una shortlist publicada.

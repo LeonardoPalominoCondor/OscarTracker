@@ -203,6 +203,20 @@ Deno.serve(async (req) => {
     const expectedCronSecret = (Deno.env.get("CRON_SECRET") || "").trim();
     const isCron = cronHeader !== null;
 
+    // Diagnóstico temporal: registra huellas SHA-256 truncadas, nunca los secretos.
+    const fingerprint = async (value: string) => {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+      return Array.from(new Uint8Array(digest))
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join("")
+        .slice(0, 16);
+    };
+    if (isCron) {
+      console.log(
+        `[CRON DIAG] received_len=${suppliedCronSecret.length} received_sha256=${await fingerprint(suppliedCronSecret)} expected_len=${expectedCronSecret.length} expected_sha256=${await fingerprint(expectedCronSecret)}`,
+      );
+    }
+
     // Si GitHub envía el encabezado de cron, nunca debe caer en la
     // autenticación de usuario: se valida exclusivamente contra CRON_SECRET.
     if (isCron && !expectedCronSecret) {

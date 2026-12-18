@@ -28,6 +28,13 @@ jobs:
           for (const key of required) {
             if (!process.env[key]) throw new Error(`Falta el secreto de GitHub: ${key}`);
           }
+          // Diagnóstico temporal: huella truncada; nunca imprime el secreto.
+          const { createHash } = await import('node:crypto');
+          const cronFingerprint = createHash('sha256')
+            .update(process.env.SUPABASE_CRON_SECRET.trim())
+            .digest('hex')
+            .slice(0, 16);
+          console.log(`[CRON DIAG] GitHub secret length=${process.env.SUPABASE_CRON_SECRET.trim().length} sha256=${cronFingerprint}`);
           const endpoint = `${process.env.SUPABASE_URL.replace(/\/$/, '')}/functions/v1/oscar-sync`;
           let startPage = 1;
           let completedPages = 0;

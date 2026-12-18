@@ -34,6 +34,37 @@ async function fetchAllRows(table, configure = (query) => query) {
   return rows
 }
 
+const CATALOG_CACHE_VERSION = 1
+const catalogCacheKey = (userId) => `oscartracker:catalog:v${CATALOG_CACHE_VERSION}:${userId}`
+const communityCacheKey = (userId) => `oscartracker:last-community:${userId}`
+
+function readCatalogCache(userId) {
+  if (!userId || typeof window === 'undefined') return null
+  try {
+    const raw = window.localStorage.getItem(catalogCacheKey(userId))
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (parsed?.version !== CATALOG_CACHE_VERSION || !parsed?.data?.movies) return null
+    return parsed.data
+  } catch {
+    return null
+  }
+}
+
+function writeCatalogCache(userId, data) {
+  if (!userId || typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(catalogCacheKey(userId), JSON.stringify({
+      version: CATALOG_CACHE_VERSION,
+      savedAt: Date.now(),
+      data,
+    }))
+  } catch (error) {
+    // Si el almacenamiento está lleno o deshabilitado, la aplicación sigue funcionando.
+    console.warn('No se pudo guardar la caché local de OscarTracker:', error)
+  }
+}
+
 const CATEGORY_TRANSLATIONS = {
   'best picture': 'Mejor película',
   'directing': 'Mejor dirección',
@@ -341,6 +372,7 @@ export default function App() {
   const [session, setSession] = useState(null)
   const [loadingSession, setLoadingSession] = useState(true)
   const [loadingCatalog, setLoadingCatalog] = useState(false)
+  const [catalogLoaded, setCatalogLoaded] = useState(false)
   const [catalogError, setCatalogError] = useState('')
   const [movies, setMovies] = useState([])
   const [editions, setEditions] = useState([])
@@ -397,33 +429,76 @@ export default function App() {
   }, [session?.user?.id])
 
   async function loadCommunities() {
+    const userId = session?.user?.id
     const { data, error } = await supabase.from('communities').select('id,name,owner_id,created_at').order('created_at', { ascending: true })
     if (error) { console.error('No se pudieron cargar las comunidades:', error); return }
-    setCommunities(data || [])
-    setSelectedCommunityId((current) => current && data?.some((item) => item.id === current) ? current : null)
+    const available = data || []
+    setCommunities(available)
+    let savedId = null
+    try { savedId = window.localStorage.getItem(communityCacheKey(userId)) } catch {}
+    setSelectedCommunityId((current) => {
+      const preferred = current && available.some((item) => String(item.id) === String(current))
+        ? current
+        : available.find((item) => String(item.id) === String(savedId))?.id || null
+      return preferred
+    })
+  }
+
+  function selectCommunity(communityId) {
+    setSelectedCommunityId(communityId || null)
+    const userId = session?.user?.id
+    if (!userId) return
+    try {
+      if (communityId) window.localStorage.setItem(communityCacheKey(userId), String(communityId))
+      else window.localStorage.removeItem(communityCacheKey(userId))
+    } catch {}
   }
 
   useEffect(() => {
     if (!session?.user) {
-      setMovies([]); setNominations([]); setStreaming([]); setTracking([])
+      setMovies([]); setEditions([]); setNominations([]); setCategories([])
+      setProviders([]); setStreaming([]); setTracking([])
+      setCatalogLoaded(false); setLoadingCatalog(false)
       return
     }
-    loadCatalog()
+
+    // Recupera el último catálogo de esta cuenta inmediatamente y actualiza en segundo plano.
+    const cached = readCatalogCache(session.user.id)
+    if (cached) {
+      setMovies(cached.movies || [])
+      setEditions(cached.editions || [])
+      setNominations(cached.nominations || [])
+      setCategories(cached.categories || [])
+      setProviders(cached.providers || [])
+      setStreaming(cached.streaming || [])
+      setTracking(cached.tracking || [])
+      setCatalogLoaded(true)
+      setLoadingCatalog(false)
+    } else {
+      setMovies([]); setEditions([]); setNominations([]); setCategories([])
+      setProviders([]); setStreaming([]); setTracking([])
+      setCatalogLoaded(false)
+      setLoadingCatalog(true)
+    }
+
+    loadCatalog({ silent: Boolean(cached), updatePreferredEdition: true })
     const refreshTimer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') loadCatalog()
+      if (document.visibilityState === 'visible') loadCatalog({ silent: true, updatePreferredEdition: false })
     }, 5 * 60 * 1000)
-    const onVisible = () => { if (document.visibilityState === 'visible') loadCatalog() }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') loadCatalog({ silent: true, updatePreferredEdition: false })
+    }
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       window.clearInterval(refreshTimer)
       document.removeEventListener('visibilitychange', onVisible)
     }
-    // loadCatalog uses the active authenticated session.
+    // El catálogo no depende de la edición seleccionada: cambiar de año solo filtra datos ya cargados.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.user?.id, selectedEdition, editionManuallySelected])
+  }, [session?.user?.id])
 
-  async function loadCatalog() {
-    setLoadingCatalog(true)
+  async function loadCatalog({ silent = false, updatePreferredEdition = false } = {}) {
+    if (!silent && !catalogLoaded) setLoadingCatalog(true)
     setCatalogError('')
     try {
       const [movieRows, editionRows, nominationRows, categoryRows, providerRows, streamingRows, trackingRows] = await Promise.all([
@@ -435,6 +510,7 @@ export default function App() {
         fetchAllRows('movie_streaming', (query) => query.eq('country_code', COUNTRY)),
         fetchAllRows('user_movie_tracking', (query) => query.eq('user_id', session.user.id)),
       ])
+      const snapshot = { movies: movieRows, editions: editionRows, nominations: nominationRows, categories: categoryRows, providers: providerRows, streaming: streamingRows, tracking: trackingRows }
       setMovies(movieRows)
       setEditions(editionRows)
       setNominations(nominationRows)
@@ -442,23 +518,28 @@ export default function App() {
       setProviders(providerRows)
       setStreaming(streamingRows)
       setTracking(trackingRows)
-      const selectedEditionRow = editionRows.find((item) => String(item.year) === String(selectedEdition))
-      const preferredEdition = editionRows
-        .filter((item) => item.ceremony_date
-          ? new Date(`${String(item.ceremony_date).slice(0, 10)}T23:59:59-05:00`).getTime() >= Date.now()
-          : item.status !== 'completed')
-        .sort((a, b) => Number(b.year) - Number(a.year))[0]
-      const nextSeasonYear = Number(preferredEdition?.year || getUpcomingCeremony(editionRows).year)
-      const selectedCeremonyPassed = selectedEditionRow && (
-        selectedEditionRow.status === 'completed'
-        || (selectedEditionRow.ceremony_date && new Date(`${String(selectedEditionRow.ceremony_date).slice(0, 10)}T23:59:59-05:00`).getTime() < Date.now())
-      )
-      if (!editionManuallySelected && (!selectedEditionRow || (selectedCeremonyPassed && nextSeasonYear > Number(selectedEditionRow.year)))) {
-        setSelectedEdition(String(nextSeasonYear))
+      setCatalogLoaded(true)
+      writeCatalogCache(session.user.id, snapshot)
+
+      if (updatePreferredEdition) {
+        const selectedEditionRow = editionRows.find((item) => String(item.year) === String(selectedEdition))
+        const preferredEdition = editionRows
+          .filter((item) => item.ceremony_date
+            ? new Date(`${String(item.ceremony_date).slice(0, 10)}T23:59:59-05:00`).getTime() >= Date.now()
+            : item.status !== 'completed')
+          .sort((a, b) => Number(b.year) - Number(a.year))[0]
+        const nextSeasonYear = Number(preferredEdition?.year || getUpcomingCeremony(editionRows).year)
+        const selectedCeremonyPassed = selectedEditionRow && (
+          selectedEditionRow.status === 'completed'
+          || (selectedEditionRow.ceremony_date && new Date(`${String(selectedEditionRow.ceremony_date).slice(0, 10)}T23:59:59-05:00`).getTime() < Date.now())
+        )
+        if (!editionManuallySelected && (!selectedEditionRow || (selectedCeremonyPassed && nextSeasonYear > Number(selectedEditionRow.year)))) {
+          setSelectedEdition(String(nextSeasonYear))
+        }
       }
     } catch (error) {
       console.error('Error cargando OscarTracker:', error)
-      setCatalogError('No se pudo cargar el catálogo. Comprueba las tablas y permisos de Supabase.')
+      if (!silent && !catalogLoaded) setCatalogError('No se pudo cargar el catálogo. Comprueba las tablas y permisos de Supabase.')
     } finally {
       setLoadingCatalog(false)
     }
@@ -602,7 +683,11 @@ export default function App() {
       const { data, error } = await supabase.from('user_movie_tracking')
         .upsert(record, { onConflict: 'user_id,movie_id,edition_id' }).select().single()
       if (error) throw error
-      setTracking((previous) => [...previous.filter((row) => !(String(row.movie_id) === String(movie.id) && String(row.edition_id) === String(edition.id))), data])
+      setTracking((previous) => {
+        const next = [...previous.filter((row) => !(String(row.movie_id) === String(movie.id) && String(row.edition_id) === String(edition.id))), data]
+        writeCatalogCache(session.user.id, { movies, editions, nominations, categories, providers, streaming, tracking: next })
+        return next
+      })
     } catch (error) {
       console.error(error)
       alert(error.message || 'No se pudo guardar tu seguimiento.')
@@ -756,7 +841,7 @@ export default function App() {
         </>}
       </section>
 
-      <CommunityModal open={showCommunity} onClose={() => setShowCommunity(false)} communities={communities} selectedCommunityId={selectedCommunityId} onSelect={setSelectedCommunityId} onRefresh={loadCommunities} userId={session.user.id} />
+      <CommunityModal open={showCommunity} onClose={() => setShowCommunity(false)} communities={communities} selectedCommunityId={selectedCommunityId} onSelect={selectCommunity} onRefresh={loadCommunities} userId={session.user.id} />
       <footer className="app-footer border-t border-white/10 bg-gradient-to-b from-zinc-950 to-black px-5 py-14 text-center"><div className="footer-brand"><Film size={17} /> OSCARTRACKER</div><p>Una temporada. Todas las películas. Tu propia historia.</p><small>Disponibilidad en Perú: TMDB · JustWatch. Datos de películas: TMDB.</small><a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer">Este producto utiliza la API de TMDB, pero no está respaldado ni certificado por TMDB.</a></footer>
     </main>
   )
